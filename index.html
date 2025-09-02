@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Deriv Admin — Control Center (100 Clients)</title>
+<title>Deriv Admin — Backend Controller</title>
 <style>
   body{margin:0;background:#0b0b0b;color:#fff;font-family:Arial, sans-serif}
-  .wrap{max-width:1100px;margin:0 auto;padding:16px}
+  .wrap{max-width:980px;margin:0 auto;padding:16px}
   h1{margin:10px 0 8px;color:#0ff}
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   .card{background:#151515;border:1px solid #222;border-radius:10px;padding:14px}
@@ -26,28 +26,25 @@
   th,td{border:1px solid #333;padding:6px;text-align:left;vertical-align:top}
   .pill{display:inline-block;padding:2px 8px;border-radius:999px;background:#081020;border:1px solid #0a2;color:#8ff;font-size:11px}
   ul{margin:6px 0 0 18px}
-  .rowgap{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
-  .progress{height:8px;background:#0f0f0f;border:1px solid #333;border-radius:999px;overflow:hidden}
-  .bar{height:100%;width:0;background:#0ff}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>🛠️ Deriv Admin — Control Center (100 Clients)</h1>
-  <p class="muted">Use **Broadcast** for instant all-clients control, or enable **Stagger** to sequence trades across many accounts (reduces rate-limit risk).</p>
+  <h1>🛠️ Deriv Admin — Backend Controller</h1>
+  <p class="muted">Clients connect via <code>frontend.html</code>. Admin controls trades here. Auto-trade removed — only manual commands.</p>
 
   <div class="grid">
     <div class="card">
-      <h3>Targets & Settings</h3>
-      <label>Targets (comma separated CR IDs or <code>ALL</code>)</label>
+      <h3>Target & Settings</h3>
+      <label>Targets</label>
       <input id="targets" placeholder="ALL or CR12345,CR67890" value="ALL">
 
       <div class="row">
         <div>
           <label>Market</label>
           <select id="market">
-            <option>R_10</option><option>R_25</option><option>R_50</option><option>R_75</option><option>R_100</option>
-            <option>R_10_1s</option><option>R_25_1s</option>
+            <option>R_10</option><option>R_25</option><option>R_50</option><option>R_75</option>
+            <option>R_100</option><option>R_10_1s</option><option>R_25_1s</option>
           </select>
         </div>
         <div>
@@ -70,7 +67,7 @@
           <label>Lock Client UI</label>
           <select id="lock">
             <option value="false" selected>Unlocked</option>
-            <option value="true">Lock</option>
+            <option value="true">Lock UI</option>
           </select>
         </div>
         <div>
@@ -78,29 +75,10 @@
           <button class="primary" id="pushSettings">Push Settings</button>
         </div>
       </div>
-
-      <div class="rowgap">
-        <div>
-          <label>Stagger Trades</label>
-          <select id="stagger">
-            <option value="off" selected>Off (Broadcast)</option>
-            <option value="on">On (Per-Client)</option>
-          </select>
-        </div>
-        <div>
-          <label>Delay per Client (ms)</label>
-          <input id="delay" type="number" min="50" step="50" value="250">
-        </div>
-        <div>
-          <label>Batch Size (concurrency)</label>
-          <input id="batch" type="number" min="1" step="1" value="5">
-        </div>
-      </div>
-      <p class="muted">Tip: For ~100 accounts, try Stagger=On, Delay=200–400ms, Batch=5–10.</p>
     </div>
 
     <div class="card">
-      <h3>Manual Trade</h3>
+      <h3>Trade Controls</h3>
       <div class="btns">
         <button class="primary" id="buyCall">Buy CALL</button>
         <button class="amber" id="buyPut">Buy PUT</button>
@@ -117,132 +95,45 @@
 
   <div class="grid" style="margin-top:16px">
     <div class="card">
-      <h3>Connected Clients (CR Numbers) — <span id="ccount">0</span></h3>
-      <div class="muted">Maintained via client <span class="pill">HELLO</span>/<span class="pill">HEARTBEAT</span>. Prunes after ~30s idle.</div>
+      <h3>Connected Clients (CR Numbers)</h3>
       <ul id="clients"></ul>
     </div>
 
     <div class="card">
-      <h3>Send Queue (when Stagger=On)</h3>
-      <div class="progress"><div id="bar" class="bar"></div></div>
-      <textarea id="raw" readonly style="margin-top:10px"></textarea>
-      <div class="muted" style="margin-top:6px">Transport: <span class="pill">BroadcastChannel</span> + <span class="pill">localStorage</span> (fallback)</div>
+      <h3>Raw Payload (debug)</h3>
+      <textarea id="raw" readonly></textarea>
+      <div class="muted" style="margin-top:6px">Transport: <span class="pill">BroadcastChannel</span> + <span class="pill">localStorage</span></div>
     </div>
   </div>
 </div>
 
 <script>
-const CH='deriv-admin';
-const directory=new Map(); // loginId -> lastTs
-const TTL=30000;
+  const CH='deriv-admin';
+  const directory=new Map(); const TTL=30000;
+  function prune(){const now=Date.now();for(const [id,ts] of directory)if(now-ts>TTL)directory.delete(id);render();broadcast();}
+  function render(){const ul=document.getElementById('clients');ul.innerHTML='';[...directory.keys()].sort().forEach(id=>{const li=document.createElement('li');li.textContent=id;ul.appendChild(li);});}
+  function broadcast(){sendCmd('CLIENT_LIST',{clients:[...directory.keys()]});}
+  setInterval(prune,5000);
 
-function parseTargets(){
-  const raw=document.getElementById('targets').value.trim();
-  if (!raw || raw.toUpperCase()==='ALL') return ['ALL'];
-  return raw.split(',').map(s=>s.trim()).filter(Boolean);
-}
-function collectSettings(){
-  return {
-    market: document.getElementById('market').value,
-    duration: document.getElementById('duration').value,
-    stake: parseFloat(document.getElementById('stake').value||'0.35'),
-    lock: document.getElementById('lock').value==='true'
-  };
-}
-function sendPayload(p){
-  try{ const bc=new BroadcastChannel(CH); bc.postMessage(p); try{bc.close()}catch(_){}}catch(_){}
-  localStorage.setItem('deriv_admin_cmd', JSON.stringify(p));
-  document.getElementById('raw').value = JSON.stringify(p,null,2);
-  logRow(p);
-}
-function sendCmd(cmd, extra={}){
-  sendPayload({ ts:Date.now(), cmd, targets:parseTargets(), ...extra });
-}
-function logRow(p){
-  const tr=document.createElement('tr');
-  const t=new Date(p.ts).toLocaleTimeString();
-  const det=(p.cmd==='SET')?JSON.stringify(p.settings):(p.cmd==='TRADE'?p.type:(p.cmd==='CLIENT_LIST'?(p.clients||[]).join(', '):''));
-  tr.innerHTML=`<td>${t}</td><td>${p.cmd}${p.type?`:${p.type}`:''}</td><td>${p.targets?p.targets.join(', '):'-'}</td><td>${det}</td>`;
-  document.querySelector('#logTbl tbody').prepend(tr);
-}
+  function parseTargets(){const raw=document.getElementById('targets').value.trim();if(!raw||raw.toUpperCase()==='ALL')return['ALL'];return raw.split(',').map(s=>s.trim());}
+  function collectSettings(){return{market:document.getElementById('market').value,duration:document.getElementById('duration').value,stake:parseFloat(document.getElementById('stake').value||'0.35'),lock:document.getElementById('lock').value==='true'};}
+  function sendCmd(cmd,extra={}){const payload={ts:Date.now(),cmd,targets:parseTargets(),...extra};
+    try{const bc=new BroadcastChannel(CH);bc.postMessage(payload);bc.close();}catch(e){}
+    localStorage.setItem('deriv_admin_cmd',JSON.stringify(payload));
+    document.getElementById('raw').value=JSON.stringify(payload,null,2);log(payload);}
+  function log(p){const tr=document.createElement('tr');const t=new Date(p.ts).toLocaleTimeString();
+    const det=p.cmd==='SET'?JSON.stringify(p.settings):p.cmd==='TRADE'?p.type:p.cmd==='CLIENT_LIST'?(p.clients||[]).join(', '):'';
+    tr.innerHTML=`<td>${t}</td><td>${p.cmd}${p.type?':'+p.type:''}</td><td>${p.targets?p.targets.join(', '):'-'}</td><td>${det}</td>`;
+    document.querySelector('#logTbl tbody').prepend(tr);}
 
-/* ===== Directory (HELLO/HEARTBEAT) ===== */
-function onInbound(msg){
-  if (msg.cmd==='HELLO' && msg.loginId){ directory.set(msg.loginId, msg.ts||Date.now()); renderDir(); broadcastClientList(); }
-  if (msg.cmd==='HEARTBEAT' && msg.loginId){ directory.set(msg.loginId, msg.ts||Date.now()); }
-}
-try{ const bc=new BroadcastChannel(CH); bc.onmessage=(e)=> onInbound(e.data);}catch(_){}
-window.addEventListener('storage',(e)=>{ if (e.key==='deriv_admin_cmd' && e.newValue){ try{ onInbound(JSON.parse(e.newValue)); }catch(_){}}});
-setInterval(()=>{ const now=Date.now(); for(const [id,ts] of directory.entries()){ if (now-ts>TTL) directory.delete(id); } renderDir(); broadcastClientList(); }, 5000);
+  document.getElementById('pushSettings').onclick=()=>sendCmd('SET',{settings:collectSettings()});
+  document.getElementById('panic').onclick=()=>sendCmd('PANIC');
+  document.getElementById('buyCall').onclick=()=>{sendCmd('SET',{settings:collectSettings()});setTimeout(()=>sendCmd('TRADE',{type:'CALL'}),120);}
+  document.getElementById('buyPut').onclick=()=>{sendCmd('SET',{settings:collectSettings()});setTimeout(()=>sendCmd('TRADE',{type:'PUT'}),120);}
 
-function renderDir(){
-  const ul=document.getElementById('clients'); ul.innerHTML='';
-  const ids=[...directory.keys()].sort();
-  ids.forEach(id=>{ const li=document.createElement('li'); li.textContent=id; ul.appendChild(li); });
-  document.getElementById('ccount').textContent=ids.length;
-}
-function broadcastClientList(){
-  const clients=[...directory.keys()];
-  sendPayload({ ts:Date.now(), cmd:'CLIENT_LIST', clients }); // no targets → everyone sees
-}
-
-/* ===== Buttons ===== */
-document.getElementById('pushSettings').onclick=()=> {
-  sendCmd('SET', { settings:collectSettings() });
-};
-document.getElementById('panic').onclick=()=> sendCmd('PANIC');
-
-/* ===== Trade: Broadcast or Stagger ===== */
-document.getElementById('buyCall').onclick=()=> runTrade('CALL');
-document.getElementById('buyPut').onclick=()=> runTrade('PUT');
-
-async function runTrade(side){
-  const stagger = document.getElementById('stagger').value==='on';
-  const delay = Math.max(50, parseInt(document.getElementById('delay').value||'250'));
-  const batch = Math.max(1, parseInt(document.getElementById('batch').value||'5'));
-
-  // Always push settings first (so all clients align on Market/Duration/Stake/Lock)
-  sendCmd('SET', { settings: collectSettings() });
-
-  // Resolve actual target IDs
-  let targets = parseTargets();
-  let ids = [...directory.keys()];
-  if (!(targets.length===1 && targets[0]==='ALL')) {
-    const set = new Set(targets);
-    ids = ids.filter(id=> set.has(id));
-  }
-
-  if (!stagger){
-    // single broadcast: clients filter locally
-    sendCmd('TRADE', { type: side });
-    return;
-  }
-
-  // STAGGER MODE — per-client targeted TRADE with small delays, optional batching
-  const total = ids.length;
-  if (!total) return;
-
-  const bar = document.getElementById('bar');
-  let done=0;
-
-  // helper: chunk array
-  function chunk(arr, size){ const out=[]; for(let i=0;i<arr.length;i+=size) out.push(arr.slice(i,i+size)); return out; }
-
-  // break into batches (concurrency)
-  const batches = chunk(ids, batch);
-  let t = 0;
-  batches.forEach((grp, gi)=>{
-    setTimeout(()=> {
-      grp.forEach((loginId, idx)=>{
-        setTimeout(()=> {
-          // Targeted TRADE to one client
-          sendPayload({ ts:Date.now(), cmd:'TRADE', type:side, targets:[loginId] });
-          done++; bar.style.width = `${Math.round((done/total)*100)}%`;
-        }, idx*delay);
-      });
-    }, gi * delay); // spacing between batches
-  });
-}
+  function inbound(msg){if(msg.cmd==='HELLO'||msg.cmd==='HEARTBEAT'){directory.set(msg.loginId,msg.ts||Date.now());render();broadcast();}}
+  try{const bc=new BroadcastChannel(CH);bc.onmessage=e=>inbound(e.data);}catch(e){}
+  window.addEventListener('storage',e=>{if(e.key==='deriv_admin_cmd'&&e.newValue)inbound(JSON.parse(e.newValue));});
 </script>
 </body>
 </html>
